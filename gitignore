@@ -1,0 +1,15 @@
+# Environments
+venv/
+.env
+
+# PyCharm specific
+.idea/
+
+# Python specific
+__pycache__/
+*.py[cod]
+
+# Keys and Secrets
+*.pem
+*.key
+.keys/
