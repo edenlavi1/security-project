@@ -1,0 +1,27 @@
+import requests
+import base64
+
+class BankApiClient:
+    """אחראי אך ורק על ביצוע קריאות ה-HTTP מול השרת של הבנק"""
+    def __init__(self, server_url: str):
+        self.server_url = server_url
+
+    def fetch_bank_public_key(self) -> str:
+        response = requests.get(f"{self.server_url}/public-key")
+        return response.json()["public_key"]
+
+    def start_handshake(self) -> dict:
+        response = requests.get(f"{self.server_url}/ecdhe-handshake")
+        return response.json()
+
+    def complete_exchange(self, payload: dict) -> dict:
+        response = requests.post(f"{self.server_url}/ecdhe-exchange", json=payload)
+        if response.status_code != 200:
+            raise Exception(f"Handshake exchange failed: {response.text}")
+        return response.json()
+
+    def send_secure_message(self, payload: dict) -> dict:
+        response = requests.post(f"{self.server_url}/secure-message", json=payload)
+        if response.status_code != 200:
+            raise Exception(f"Secure message failed: {response.text}")
+        return response.json()
