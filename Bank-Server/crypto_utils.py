@@ -1,35 +1,46 @@
-#כאן נכתוב את הלוגיקה ליצירת מפתחות ה-RSA של הבנק.
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import padding
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import rsa, ec, padding
+from cryptography.hazmat.primitives import serialization, hashes
+
 
 class BankCryptoEngine:
+    """מנוע קריפטוגרפי המרכז את כל פעולות ה-RSA וה-ECDHE של הבנק"""
+
     def __init__(self):
-        # יצירת מפתח פרטי (המפתח הציבורי נגזר ממנו אוטומטית)
-        self.private_key = rsa.generate_private_key(
+        self._rsa_private_key = rsa.generate_private_key(
             public_exponent=65537,
             key_size=2048,
         )
-        self.public_key = self.private_key.public_key()
+        self._rsa_public_key = self._rsa_private_key.public_key()
 
-    def get_public_key_pem(self) -> bytes:
-        """המרת המפתח הציבורי לפורמט PEM כדי לשלוח ללקוח"""
-        return self.public_key.public_bytes(
+    def get_rsa_public_key_pem(self) -> bytes:
+        """מחזיר את המפתח הציבורי הקבוע של הבנק בפורמט PEM"""
+        return self._rsa_public_key.public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo
         )
 
-    def decrypt_session_key(self, encrypted_key_bytes: bytes) -> bytes:
-        """פענוח מפתח ה-AES בעזרת המפתח הפרטי של הבנק"""
-        return self.private_key.decrypt(
-            encrypted_key_bytes,
-            padding.OAEP(
-                mgf=padding.MGF1(algorithm=hashes.SHA256()),
-                algorithm=hashes.SHA256(),
-                label=None
-            )
+    def generate_ephemeral_ec_key(self):
+        """מייצר זוג מפתחות אליפטיים זמניים (Ephemeral) עבור סשן תקשורת"""
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        public_key = private_key.public_key()
+
+        public_bytes = public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        return private_key, public_bytes
+
+    def sign_data(self, data: bytes) -> bytes:
+        """חתימה דיגיטלית על נתונים באמצעות מפתח ה-RSA הפרטי"""
+        return self._rsa_private_key.sign(
+            data,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH
+            ),
+            hashes.SHA256()
         )
 
-# נייצר מופע יחיד (Singleton) שישמש את כל חלקי השרת כדי לשמור על אותו זוג מפתחות
+
+# Singleton instance
 crypto_engine = BankCryptoEngine()
