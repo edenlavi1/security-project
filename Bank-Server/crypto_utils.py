@@ -1,6 +1,8 @@
+
 from cryptography.hazmat.primitives.asymmetric import rsa, ec, padding
 from cryptography.hazmat.primitives import serialization, hashes
-
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import os
 
 class BankCryptoEngine:
     """מנוע קריפטוגרפי המרכז את כל פעולות ה-RSA וה-ECDHE של הבנק"""
@@ -40,6 +42,19 @@ class BankCryptoEngine:
             ),
             hashes.SHA256()
         )
+
+    def encrypt_message(self, aes_key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+        """מצפין הודעה ב-AES-GCM ומחזיר את ה-Nonce ואת הטקסט המוצפן"""
+        aesgcm = AESGCM(aes_key)
+        # מייצר Nonce באורך 12 בתים (המומלץ ביותר ל-AES-GCM)
+        nonce = os.urandom(12)
+        ciphertext = aesgcm.encrypt(nonce, plaintext, None)
+        return nonce, ciphertext
+
+    def decrypt_message(self, aes_key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
+        """מפענח הודעה מוצפנת ב-AES-GCM ובודק שלמות (Tag). אם שונו נתונים - ייזרק исключение (Exception)"""
+        aesgcm = AESGCM(aes_key)
+        return aesgcm.decrypt(nonce, ciphertext, None)
 
 
 # Singleton instance

@@ -6,6 +6,7 @@ from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.asymmetric import padding, ec
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from crypto_utils import crypto_engine
+import time
 
 app = FastAPI(title="Secure Bank API - mTLS")
 
@@ -97,3 +98,51 @@ def complete_ecdhe_exchange(request: ClientExchangeRequest):
     print(f"[!] Secure session established successfully. Session ID: {session_id}")
 
     return {"status": "success", "session_id": session_id}
+
+
+class SecureMessageRequest(BaseModel):
+    session_id: str
+    timestamp: float
+    nonce: str  # ב-Base64
+    ciphertext: str  # ב-Base64
+
+
+@app.post("/secure-message")
+def handle_secure_message(request: SecureMessageRequest):
+    # 1. בדיקה שהסשן קיים
+    if request.session_id not in active_sessions:
+        raise HTTPException(status_code=401, detail="Invalid or expired session ID")
+
+    # --- 2. בדיקת חותמת זמן (Timestamp Window - הגנה מפני Replay ישן) ---
+    current_time = time.time()
+    max_allowed_drift = 30.0  # הודעה תהיה תקפה אך ורק בטווח של 30 שניות לכאן או לכאן
+
+    if abs(current_time - request.timestamp) > max_allowed_drift:
+        print(f"[X] SECURITY ALERT: Request timestamp out of bounds! Diff: {abs(current_time - request.timestamp)}s")
+        raise HTTPException(status_code=403, detail="Request expired or invalid timestamp (Potential Replay Attack).")
+    # -----------------------------------------------------------------
+
+    aes_session_key = active_sessions[request.session_id]
+
+    try:
+        nonce_bytes = base64.b64decode(request.nonce)
+        ciphertext_bytes = base64.b64decode(request.ciphertext)
+
+        # 3. פענוח ההודעה ובדיקת שלמות (Authenticated Decryption)
+        decrypted_message = crypto_engine.decrypt_message(aes_session_key, nonce_bytes, ciphertext_bytes)
+        print(f"[!] Received secure message from client: {decrypted_message.decode('utf-8')}")
+
+        # 4. הכנת תגובה מוצפנת חזרה ללקוח
+        response_text = f"Server acknowledges: '{decrypted_message.decode('utf-8')}' - Timestamp verified."
+        res_nonce, res_ciphertext = crypto_engine.encrypt_message(aes_session_key, response_text.encode('utf-8'))
+
+        return {
+            "status": "success",
+            "timestamp": time.time(),
+            "nonce": base64.b64encode(res_nonce).decode('utf-8'),
+            "ciphertext": base64.b64encode(res_ciphertext).decode('utf-8')
+        }
+
+    except Exception as e:
+        print(f"[X] Decryption or integrity check failed: {str(e)}")
+        raise HTTPException(status_code=403, detail="Message integrity verification failed.")
