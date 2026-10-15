@@ -3,7 +3,10 @@ from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 import os
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
 
+pwd_hasher = PasswordHasher()
 
 class BankCryptoEngine:
     """מנוע קריפטוגרפי מרכזי המטפל בכל חישובי ה-RSA, ECDHE והצפנת AES-GCM"""
@@ -50,5 +53,15 @@ class BankCryptoEngine:
         aesgcm = AESGCM(aes_key)
         return aesgcm.decrypt(nonce, ciphertext, None)
 
+def hash_password(password: str) -> str:
+    """מגבב סיסמה באמצעות Argon2id (כולל יצירת Salt אוטומטית)"""
+    return pwd_hasher.hash(password)
+
+def verify_password(password: str, hashed_password: str) -> bool:
+    """מאמת סיסמה מול גיבוב Argon2id"""
+    try:
+        return pwd_hasher.verify(hashed_password, password)
+    except VerifyMismatchError:
+        return False
 
 crypto_engine = BankCryptoEngine()
