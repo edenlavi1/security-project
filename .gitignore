@@ -13,3 +13,15 @@ __pycache__/
 *.pem
 *.key
 .keys/
+
+# מסדי נתונים מקומיים (בסיס נתונים לא אמור לעלות ל-Git)
+*.db
+*.sqlite3
+Bank-Server/bank.db
+
+# סקריפטים מקומיים לבדיקה ודיבאג
+check_db.py
+Bank-Server/check_db.py
+
+# קובצי משתני סביבה וסודות
+.env

@@ -35,7 +35,6 @@ def start_ecdhe_handshake():
     handshake_id = str(uuid.uuid4())
 
     # ממירים את האובייקט לבתים (PEM) כדי ש-Redis יוכל לשמור אותו
-    from cryptography.hazmat.primitives import serialization
     ec_private_pem = ec_private.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
@@ -145,12 +144,18 @@ def register_user(request: SecureMessageRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(new_user)
 
+        #הצפנת נתונים רגישים
+        raw_dek, wrapped_dek_b64 = crypto_engine.generate_and_wrap_dek()
+        encrypted_balance_b64 = crypto_engine.encrypt_db_field(raw_dek, "0.00")
+        del raw_dek
+
         # ו. יצירת חשבון בנק ראשוני למשתמש החדש (עם יתרה מוצפנת ראשונית)
         # בשלב הבא נוסיף הצפנה אפליקטיבית מלאה ליתרה, כרגע נציב מחרוזת
         new_account = Account(
             account_number=f"ACC-{new_user.id:06d}",
             user_id=new_user.id,
-            encrypted_balance="0.00"  # יתרת פתיחה
+            wrapped_dek=wrapped_dek_b64,
+            encrypted_balance=encrypted_balance_b64
         )
         db.add(new_account)
         db.commit()

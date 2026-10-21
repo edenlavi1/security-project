@@ -9,7 +9,8 @@ class RedisSessionManager:
 
     def __init__(self, redis_host='localhost', redis_port=6379, max_time_drift=30.0):
         # מתחבר לשרת הרדיס. (ב-POC אפשר להחליף ל-fakeredis.FakeRedis() אם אין שרת מותקן)
-        self.redis_client = redis.Redis(host=redis_host, port=redis_port, db=0, decode_responses=False)
+        # שרת דמה שרץ בזיכרון (אין צורך ב-Docker)
+        #self.redis_client = redis.Redis(host=redis_host, port=redis_port, db=0, decode_responses=False)
         self.redis_client = fakeredis.FakeRedis(decode_responses=False)
         self.max_time_drift = max_time_drift
 

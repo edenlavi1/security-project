@@ -22,12 +22,14 @@ class Account(Base):
     account_number = Column(String, unique=True, index=True, nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"))
 
-    # נתונים שאותם נצפין בהמשך באמצעות מפתח אפליקטיבי (Application-Level Encryption)
+    # עמודה חדשה: שומרת את מפתח הנתונים (DEK) כשהוא עטוף ומוצפן ע"י ה-Master KEK
+    wrapped_dek = Column(String, nullable=False)
+
+    # היתרה עצמה, שתוצפן מעתה באמצעות ה-DEK הייחודי של החשבון
     encrypted_balance = Column(String, nullable=False)
 
     owner = relationship("User", back_populates="accounts")
     transactions = relationship("Transaction", back_populates="account")
-
 
 class Transaction(Base):
     __tablename__ = "transactions"
