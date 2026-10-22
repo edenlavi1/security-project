@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 import json
 from database import engine, Base, get_db
 from db_models import User, Account
-from pydantic import ValidationError
+from pydantic import ValidationError, BaseModel, Field
 from models import AuthPayload
+from crypto_utils import BankCryptoEngine, verify_password
 
 # 1. יצירת הטבלאות במסד הנתונים בעת הפעלת השרת
 Base.metadata.create_all(bind=engine)
@@ -198,3 +199,158 @@ def register_user(request: SecureMessageRequest, db: Session = Depends(get_db)):
     except Exception as e:
         print(f"[X] Registration failed: {str(e)}")
         raise HTTPException(status_code=403, detail="Registration failed due to decryption or DB error.")
+
+
+@app.post("/login")
+def login(request: SecureMessageRequest, db: Session = Depends(get_db)):
+    # 1. אימות סשן והגנת כוח גס (Rate Limiting)
+    aes_session_key = session_manager.get_aes_key(request.session_id)
+    session_manager.validate_timestamp_and_nonce(request.session_id, request.timestamp, request.nonce)
+    session_manager.check_rate_limit(request.session_id, max_attempts=5, window_seconds=300)
+
+    # 2. פענוח הבקשה ואכיפת ולידציה על מבנה הקלט
+    decrypted_bytes = crypto_engine.decrypt_message(
+        aes_session_key,
+        base64.b64decode(request.nonce),
+        base64.b64decode(request.ciphertext)
+    )
+    user_data = json.loads(decrypted_bytes.decode('utf-8'))
+
+    try:
+        validated_data = AuthPayload(**user_data)
+    except ValidationError as e:
+        error_messages = [err.get("msg") for err in e.errors()]
+        raise HTTPException(status_code=400, detail={"validation_errors": error_messages})
+
+    username = validated_data.username
+    password = validated_data.password
+
+    # 3. אימות זהות מול מסד הנתונים (Argon2id)
+    user = db.query(User).filter(User.username == username).first()
+
+    # אזהרה: אנו משתמשים בשגיאה אחידה בכוונה (Anti-Enumeration)
+    if not user or not verify_password(password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+
+    # 4. הבאת נתוני החשבון ופענוח היתרה (Envelope Decryption)
+    account = db.query(Account).filter(Account.user_id == user.id).first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found.")
+
+    # שולפים את ה-DEK, מפענחים את היתרה, ומשמידים את המפתח הפתוח
+    raw_dek = crypto_engine.unwrap_dek(account.wrapped_dek)
+    decrypted_balance = crypto_engine.decrypt_db_field(raw_dek, account.encrypted_balance)
+    del raw_dek
+
+    # 5. מניעת כפילות (Single Active Session) ושדרוג הסשן
+    # מעתה והלאה, כל פעולה פיננסית תבדוק את המפתח הזה כדי לזהות מי הלקוח
+    # א. בדיקה האם קיים סשן קודם פתוח למשתמש הזה
+    old_session_key = f"active_user:{user.id}"
+    old_session_id = session_manager.redis_client.get(old_session_key)
+
+    if old_session_id:
+        old_session_id_str = old_session_id.decode('utf-8')
+        # ב. אם קיים - נרצח (Invalidate) את הסשן הישן כדי לנתק את המכשיר הקודם
+        session_manager.redis_client.delete(f"auth:{old_session_id_str}")
+        print(f"[*] Security Notice: Terminated previous session for user '{username}' due to a new login.")
+
+    # ג. רישום הסשן החדש כמחובר (תקף לחצי שעה)
+    session_manager.redis_client.set(f"auth:{request.session_id}", user.id, ex=1800)
+
+    # ד. עדכון ה"אינדקס ההפוך" כדי שההתחברות הבאה תדע לנתק את הסשן הנוכחי
+    session_manager.redis_client.set(old_session_key, request.session_id, ex=1800)
+
+
+    # 6. החזרת הנתונים ללקוח בערוץ המוצפן
+    response_data = {
+        "message": "Login successful",
+        "account_number": account.account_number,
+        "balance": decrypted_balance
+    }
+
+    response_json = json.dumps(response_data).encode('utf-8')
+    res_nonce, res_ciphertext = crypto_engine.encrypt_message(aes_session_key, response_json)
+
+    return {
+        "nonce": base64.b64encode(res_nonce).decode('utf-8'),
+        "ciphertext": base64.b64encode(res_ciphertext).decode('utf-8')
+    }
+
+
+# ==========================================
+# DEPOSIT MODULE (SOLID ARCHITECTURE)
+# ==========================================
+
+# 1. Schema (Model)
+class DepositPayload(BaseModel):
+    amount: float = Field(..., gt=0, description="Amount must be strictly positive")
+
+
+# 2. Security Dependency
+def get_authenticated_payload(request: SecureMessageRequest):
+    aes_session_key = session_manager.get_aes_key(request.session_id)
+    session_manager.validate_timestamp_and_nonce(request.session_id, request.timestamp, request.nonce)
+    session_manager.check_rate_limit(request.session_id, max_attempts=10, window_seconds=60)
+
+    user_id_bytes = session_manager.redis_client.get(f"auth:{request.session_id}")
+    if not user_id_bytes:
+        raise HTTPException(status_code=401, detail="Session expired or invalid. Please login again.")
+
+    decrypted_bytes = crypto_engine.decrypt_message(
+        aes_session_key,
+        base64.b64decode(request.nonce),
+        base64.b64decode(request.ciphertext)
+    )
+
+    return {
+        "user_id": int(user_id_bytes.decode('utf-8')),
+        "aes_session_key": aes_session_key,
+        "payload_data": json.loads(decrypted_bytes.decode('utf-8'))
+    }
+
+
+# 3. Business Logic Service
+class TransactionService:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def execute_deposit(self, user_id: int, amount: float) -> str:
+        account = self.db.query(Account).filter(Account.user_id == user_id).with_for_update().first()
+        if not account:
+            raise HTTPException(status_code=404, detail="Account not found.")
+
+        raw_dek = crypto_engine.unwrap_dek(account.wrapped_dek)
+        current_balance = float(crypto_engine.decrypt_db_field(raw_dek, account.encrypted_balance))
+
+        new_balance = current_balance + amount
+        account.encrypted_balance = crypto_engine.encrypt_db_field(raw_dek, str(new_balance))
+
+        del raw_dek
+        self.db.commit()
+
+        return str(new_balance)
+
+
+# 4. API Router (Endpoint)
+@app.post("/deposit")
+def deposit(
+        request: SecureMessageRequest,
+        auth_context: dict = Depends(get_authenticated_payload),
+        db: Session = Depends(get_db)
+):
+    try:
+        validated_data = DepositPayload(**auth_context["payload_data"])
+    except ValidationError as e:
+        error_messages = [err.get("msg") for err in e.errors()]
+        raise HTTPException(status_code=400, detail={"validation_errors": error_messages})
+
+    transaction_service = TransactionService(db)
+    new_balance = transaction_service.execute_deposit(auth_context["user_id"], validated_data.amount)
+
+    response_json = json.dumps({"message": "Deposit successful", "new_balance": new_balance}).encode('utf-8')
+    res_nonce, res_ciphertext = crypto_engine.encrypt_message(auth_context["aes_session_key"], response_json)
+
+    return {
+        "nonce": base64.b64encode(res_nonce).decode('utf-8'),
+        "ciphertext": base64.b64encode(res_ciphertext).decode('utf-8')
+    }

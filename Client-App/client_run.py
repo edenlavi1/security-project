@@ -68,6 +68,24 @@ def run_mtls_handshake(server_url: str) -> ClientSession | None:
 if __name__ == "__main__":
     session = run_mtls_handshake(SERVER_URL)
 
-    if session:
-        #session.register("alice_secure", "SuperSecretP@ssw0rd123!")
-        session.register("ali", "1223534!1")
+    try:
+        username = "eden_lavi"
+        password = "SecurePassword123!"
+
+        '''
+        print(f"\n[*] Attempting to register user: '{username}'...")
+        # אם המשתמש כבר קיים, זה יזרוק שגיאה ונוכל פשוט להמשיך ל-Login
+        try:
+            session.register(username, password)
+        except Exception as e:
+            print(f"[*] Note: {e} (Moving to Login)")
+        '''
+
+        print(f"\n[*] Attempting to login user: '{username}'...")
+        session.login(username, password)
+
+        #print("\n[*] Attempting to deposit 1500.50 ₪...")
+        #session.deposit(1500.50)
+
+    except Exception as e:
+        print(f"\n[X] Error during execution: {e}")

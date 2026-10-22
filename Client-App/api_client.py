@@ -33,3 +33,18 @@ class BankApiClient:
         if response.status_code != 200:
             raise Exception(f"Registration failed: {response.text}")
         return response.json()
+
+    def login_user(self, payload: dict) -> dict:
+        """
+        שולח בקשת התחברות לשרת.
+        """
+        response = requests.post(f"{self.server_url}/login", json=payload)
+        if response.status_code != 200:
+            raise Exception(f"Login failed: {response.text}")
+        return response.json()
+
+    def deposit_funds(self, payload: dict) -> dict:
+        response = requests.post(f"{self.server_url}/deposit", json=payload)
+        if response.status_code != 200:
+            raise Exception(f"Deposit failed: {response.text}")
+        return response.json()
