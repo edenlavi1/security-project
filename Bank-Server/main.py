@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 import json
 from database import engine, Base, get_db
 from db_models import User, Account
+from pydantic import ValidationError
+from models import AuthPayload
 
 # 1. יצירת הטבלאות במסד הנתונים בעת הפעלת השרת
 Base.metadata.create_all(bind=engine)
@@ -111,9 +113,14 @@ def register_user(request: SecureMessageRequest, db: Session = Depends(get_db)):
     מקבל בקשת הרשמה מוצפנת ב-AES-GCM, מגבב את הסיסמה ב-Argon2id,
     ושומר את המשתמש וחשבון הבנק הראשוני שלו במסד הנתונים.
     """
+
     # א. אימות הסשן, ה-Timestamp וה-Nonce דרך Redis
     aes_session_key = session_manager.get_aes_key(request.session_id)
     session_manager.validate_timestamp_and_nonce(request.session_id, request.timestamp, request.nonce)
+
+    # +++ הוספת חומת Rate Limit ברמת הסשן +++
+    # מגביל ל-5 ניסיונות הרשמה/התחברות לאותו סשן בתוך חלון של 5 דקות (300 שניות)
+    session_manager.check_rate_limit(request.session_id, max_attempts=5, window_seconds=300)
 
     try:
         # ב. פענוח המעטפת המוצפנת (הודעת ה-JSON מכילה username ו-password)
@@ -124,11 +131,19 @@ def register_user(request: SecureMessageRequest, db: Session = Depends(get_db)):
         )
         user_data = json.loads(decrypted_bytes.decode('utf-8'))
 
-        username = user_data.get("username")
-        password = user_data.get("password")
+        # ג. אכיפת ולידציה קפדנית (Input Validation)
+        try:
+            validated_data = AuthPayload(**user_data)
+        except ValidationError as e:
+            print(f"[X] Validation failed: {e.errors()}")
 
-        if not username or not password:
-            raise HTTPException(status_code=400, detail="Missing username or password")
+            # חילוץ הודעות השגיאה הידידותיות למערך של טקסטים פשוטים ובטוחים לשליחה
+            error_messages = [err.get("msg") for err in e.errors()]
+            raise HTTPException(status_code=400, detail={"validation_errors": error_messages})
+
+
+        username = validated_data.username
+        password = validated_data.password
 
         # ג. בדיקה האם המשתמש כבר קיים ב-DB
         existing_user = db.query(User).filter(User.username == username).first()

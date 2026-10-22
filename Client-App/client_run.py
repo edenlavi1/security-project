@@ -69,4 +69,5 @@ if __name__ == "__main__":
     session = run_mtls_handshake(SERVER_URL)
 
     if session:
-        session.register("alice_secure", "SuperSecretP@ssw0rd123!")
+        #session.register("alice_secure", "SuperSecretP@ssw0rd123!")
+        session.register("ali", "1223534!1")

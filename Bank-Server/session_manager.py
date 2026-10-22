@@ -58,5 +58,24 @@ class RedisSessionManager:
         # ה-Nonce יימחק מה-Redis אוטומטית מיד כשיסתיים חלון הזמן המקסימלי (כ-60 שניות)
         self.redis_client.expire(nonce_key, int(self.max_time_drift * 2))
 
+    def check_rate_limit(self, identifier: str, max_attempts: int = 5, window_seconds: int = 300) -> None:
+        """
+        חוסם בקשות מעבר למכסה המותרת בחלון הזמן.
+        מגן על השרת מפני התקפות כוח גס (Brute Force) והצפת בקשות.
+        """
+        key = f"rate_limit:{identifier}"
+
+        # INCR מעלה את הערך ב-1 (ויוצר אותו עם הערך 1 אם הוא לא קיים)
+        attempts = self.redis_client.incr(key)
+
+        if attempts == 1:
+            # אם זה הניסיון הראשון, נגדיר טיימר להשמדה עצמית (למשל, 5 דקות)
+            self.redis_client.expire(key, window_seconds)
+
+        if attempts > max_attempts:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests. Please try again in a few minutes."
+            )
 
 session_manager = RedisSessionManager()
