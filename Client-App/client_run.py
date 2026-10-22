@@ -69,5 +69,5 @@ if __name__ == "__main__":
     session = run_mtls_handshake(SERVER_URL)
 
     if session:
-        session.send_message(b"Hello Bank, modular client architecture is active.")
-        session.send_message(b"Check balance request over encrypted session.")
+        #session.register("alice_secure", "SuperSecretP@ssw0rd123!")
+        session.register("ali", "1223534!1")

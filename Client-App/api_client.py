@@ -12,6 +12,8 @@ class BankApiClient:
 
     def start_handshake(self) -> dict:
         response = requests.get(f"{self.server_url}/ecdhe-handshake")
+        if response.status_code != 200:
+            raise Exception(f"Server error ({response.status_code}): {response.text}")
         return response.json()
 
     def complete_exchange(self, payload: dict) -> dict:
@@ -24,4 +26,10 @@ class BankApiClient:
         response = requests.post(f"{self.server_url}/secure-message", json=payload)
         if response.status_code != 200:
             raise Exception(f"Secure message failed: {response.text}")
+        return response.json()
+
+    def register_user(self, payload: dict) -> dict:
+        response = requests.post(f"{self.server_url}/register", json=payload)
+        if response.status_code != 200:
+            raise Exception(f"Registration failed: {response.text}")
         return response.json()
