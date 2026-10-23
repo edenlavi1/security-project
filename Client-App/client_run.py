@@ -79,13 +79,13 @@ if __name__ == "__main__":
             session.register(username, password)
         except Exception as e:
             print(f"[*] Note: {e} (Moving to Login)")
-        '''
 
+        '''
         print(f"\n[*] Attempting to login user: '{username}'...")
         session.login(username, password)
-
-        #print("\n[*] Attempting to deposit 1500.50 ₪...")
-        #session.deposit(1500.50)
-
+        #'''
+        print("\n[*] Attempting to deposit 1500.50 ₪...")
+        session.deposit(1500.50)
+        #'''
     except Exception as e:
         print(f"\n[X] Error during execution: {e}")

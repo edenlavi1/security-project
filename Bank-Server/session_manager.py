@@ -1,81 +1,152 @@
 import time
-import redis
+from abc import ABC, abstractmethod
 from fastapi import HTTPException
 import fakeredis
+import redis
 
 
-class RedisSessionManager:
-    """מנהל את הסשנים הפעילים מול שרת Redis אמיתי עם מנגנון TTL להשמדה עצמית"""
+# ==========================================
+# 1. INTERFACE (Dependency Inversion)
+# ==========================================
+class AbstractSessionStore(ABC):
+    """ממשק אחיד לכל סוגי אחסון הסשנים עם שמות מובנים"""
 
-    def __init__(self, redis_host='localhost', redis_port=6379, max_time_drift=30.0):
-        # מתחבר לשרת הרדיס. (ב-POC אפשר להחליף ל-fakeredis.FakeRedis() אם אין שרת מותקן)
-        # שרת דמה שרץ בזיכרון (אין צורך ב-Docker)
-        #self.redis_client = redis.Redis(host=redis_host, port=redis_port, db=0, decode_responses=False)
-        self.redis_client = fakeredis.FakeRedis(decode_responses=False)
+    @abstractmethod
+    def fetch_value(self, key: str) -> bytes | None:
+        pass
+
+    @abstractmethod
+    def save_with_expiration(self, key: str, value: bytes | str, time_seconds: int) -> None:
+        pass
+
+    @abstractmethod
+    def remove_record(self, key: str) -> None:
+        pass
+
+    @abstractmethod
+    def renew_timer(self, key: str, time_seconds: int) -> None:
+        pass
+
+    @abstractmethod
+    def save_if_not_exists(self, key: str, value: bytes | str) -> bool:
+        pass
+
+    @abstractmethod
+    def increment_counter(self, key: str) -> int:
+        pass
+
+
+# ==========================================
+# 2. CONCRETE IMPLEMENTATION (Redis)
+# ==========================================
+class RedisSessionStore(AbstractSessionStore):
+    """מימוש הממשק עבור רדיס (מגשר בין השמות הברורים לפקודות הרדיס)"""
+
+    def __init__(self, use_fake=True):
+        if use_fake:
+            self.client = fakeredis.FakeRedis(decode_responses=False)
+        else:
+            self.client = redis.Redis(host='localhost', port=6379, db=0, decode_responses=False)
+
+    def fetch_value(self, key: str) -> bytes | None:
+        return self.client.get(key)
+
+    def save_with_expiration(self, key: str, value: bytes | str, time_seconds: int) -> None:
+        self.client.setex(key, time_seconds, value)
+
+    def remove_record(self, key: str) -> None:
+        self.client.delete(key)
+
+    def renew_timer(self, key: str, time_seconds: int) -> None:
+        self.client.expire(key, time_seconds)
+
+    def save_if_not_exists(self, key: str, value: bytes | str) -> bool:
+        return self.client.setnx(key, value)
+
+    def increment_counter(self, key: str) -> int:
+        return self.client.incr(key)
+
+
+# ==========================================
+# 3. BUSINESS LOGIC (Session Manager)
+# ==========================================
+class SessionManager:
+    """מנהל את הלוגיקה העסקית תוך שימוש בשמות המובנים של הממשק"""
+
+    def __init__(self, store: AbstractSessionStore, max_time_drift=30.0):
+        self.store = store
         self.max_time_drift = max_time_drift
 
+    # --- Handshake & AES Session ---
     def add_pending(self, handshake_id: str, ec_private_key_pem: bytes) -> None:
         # שומר את לחיצת היד הממתינה ל-2 דקות (120 שניות) בלבד
-        self.redis_client.setex(f"handshake:{handshake_id}", 120, ec_private_key_pem)
+        self.store.save_with_expiration(f"handshake:{handshake_id}", ec_private_key_pem, 120)
 
     def pop_pending(self, handshake_id: str) -> bytes:
         key = f"handshake:{handshake_id}"
-        data = self.redis_client.get(key)
+        data = self.store.fetch_value(key)
         if not data:
             raise HTTPException(status_code=400, detail="Invalid or expired handshake_id")
-
-        self.redis_client.delete(key)  # מוחק את הרשומה ברגע ששלפנו אותה (Pop)
+        self.store.remove_record(key)
         return data
 
     def create_session(self, session_id: str, aes_key: bytes) -> None:
         # הסשן מאובטח ונשמר ל-15 דקות (900 שניות) של חוסר פעילות
-        self.redis_client.setex(f"session:{session_id}", 900, aes_key)
+        self.store.save_with_expiration(f"session:{session_id}", aes_key, 900)
 
     def get_aes_key(self, session_id: str) -> bytes:
         key = f"session:{session_id}"
-        aes_key = self.redis_client.get(key)
+        aes_key = self.store.fetch_value(key)
         if not aes_key:
             raise HTTPException(status_code=401, detail="Invalid or expired session ID")
 
         # חידוש אוטומטי של תוקף הסשן (Keep-Alive) בעקבות פעילות הלקוח
-        self.redis_client.expire(key, 900)
+        self.store.renew_timer(key, 900)
         return aes_key
 
-    def validate_timestamp_and_nonce(self, session_id: str, timestamp: float, nonce_b64: str) -> None:
-        """משלב את בדיקת הזמן ושומר את ה-Nonce ברדיס למניעה הרמטית של Replay"""
-        # 1. בדיקת חותמת זמן
-        if abs(time.time() - timestamp) > self.max_time_drift:
-            raise HTTPException(status_code=403, detail="Request expired or invalid timestamp.")
+        # --- User Auth Session ---
+        def get_auth_user_id(self, session_id: str) -> bytes | None:
+            return self.store.fetch_value(f"auth:{session_id}")
 
-        # 2. מניעת כפילויות בחלון הזמן הקצר באמצעות Redis
-        nonce_key = f"nonce:{session_id}:{nonce_b64}"
-        # הפקודה setnx (Set if Not eXists) מחזירה True רק אם המפתח לא היה קיים לפני כן
-        is_new = self.redis_client.setnx(nonce_key, b"used")
+        def get_old_session_for_user(self, user_id: int) -> bytes | None:
+            return self.store.fetch_value(f"active_user:{user_id}")
 
-        if not is_new:
-            raise HTTPException(status_code=403, detail="Replay attack detected: Nonce reused!")
+        def terminate_auth_session(self, session_id: str) -> None:
+            self.store.remove_record(f"auth:{session_id}")
 
-        # ה-Nonce יימחק מה-Redis אוטומטית מיד כשיסתיים חלון הזמן המקסימלי (כ-60 שניות)
-        self.redis_client.expire(nonce_key, int(self.max_time_drift * 2))
+        def set_user_authenticated(self, session_id: str, user_id: int, expiry: int = 1800) -> None:
+            self.store.save_with_expiration(f"auth:{session_id}", str(user_id), expiry)
+            self.store.save_with_expiration(f"active_user:{user_id}", session_id, expiry)
 
-    def check_rate_limit(self, identifier: str, max_attempts: int = 5, window_seconds: int = 300) -> None:
-        """
-        חוסם בקשות מעבר למכסה המותרת בחלון הזמן.
-        מגן על השרת מפני התקפות כוח גס (Brute Force) והצפת בקשות.
-        """
-        key = f"rate_limit:{identifier}"
+        def update_user_active_session(self, user_id: int, session_id: str, expiry: int = 1800) -> None:
+            """מעדכן את מיפוי הסשן הפעיל של המשתמש"""
+            self.store.save_with_expiration(f"active_user:{user_id}", session_id, expiry)
 
-        # INCR מעלה את הערך ב-1 (ויוצר אותו עם הערך 1 אם הוא לא קיים)
-        attempts = self.redis_client.incr(key)
+        # --- Security Checks ---
+        def validate_timestamp_and_nonce(self, session_id: str, timestamp: float, nonce_b64: str) -> None:
+            if abs(time.time() - timestamp) > self.max_time_drift:
+                raise HTTPException(status_code=403, detail="Request expired or invalid timestamp.")
 
-        if attempts == 1:
-            # אם זה הניסיון הראשון, נגדיר טיימר להשמדה עצמית (למשל, 5 דקות)
-            self.redis_client.expire(key, window_seconds)
+            nonce_key = f"nonce:{session_id}:{nonce_b64}"
 
-        if attempts > max_attempts:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many requests. Please try again in a few minutes."
-            )
+            # שימוש פשוט וברור: נשמור רק אם זה לא קיים
+            is_new = self.store.save_if_not_exists(nonce_key, b"used")
 
-session_manager = RedisSessionManager()
+            if not is_new:
+                raise HTTPException(status_code=403, detail="Replay attack detected: Nonce reused!")
+
+            self.store.renew_timer(nonce_key, int(self.max_time_drift * 2))
+
+        def check_rate_limit(self, identifier: str, max_attempts: int = 5, window_seconds: int = 300) -> None:
+            key = f"rate_limit:{identifier}"
+            attempts = self.store.increment_counter(key)
+
+            if attempts == 1:
+                self.store.renew_timer(key, window_seconds)
+
+            if attempts > max_attempts:
+                raise HTTPException(status_code=429, detail="Too many requests. Please try again in a few minutes.")
+
+# הפעלת התלויות
+redis_store = RedisSessionStore(use_fake=True)
+session_manager = SessionManager(store=redis_store)
