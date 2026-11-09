@@ -1,30 +1,34 @@
-from sqlalchemy.orm import Session
-from fastapi import HTTPException
+from abc import ABC, abstractmethod
+from repositories.account_repository import IAccountReader, IAccountWriter
 
-from repositories.account_repository import AccountRepository
-from crypto_utils import envelope_crypto_service
+
+class AbstractTransactionStrategy(ABC):
+    @abstractmethod
+    def execute(self, user_id: int, account_reader: IAccountReader, account_writer: IAccountWriter) -> str:
+        pass
+
+
+class DepositStrategy(AbstractTransactionStrategy):
+    def __init__(self, amount: float):
+        self.amount = amount
+
+    def execute(self, user_id: int, account_reader: IAccountReader, account_writer: IAccountWriter) -> str:
+        # 1. קבלת יתרה קריאה ונקייה מה-Repository
+        current_balance = account_reader.get_balance_for_update(user_id)
+
+        # 2. לוגיקה עסקית טהורה (מתמטיקה)
+        new_balance = current_balance + self.amount
+
+        # 3. שליחת המספר הנקי חזרה ל-Repository שידאג להצפנה
+        account_writer.update_balance(user_id, new_balance)
+
+        return str(new_balance)
 
 
 class TransactionService:
-    def __init__(self, db: Session):
-        # הזרקת תלות: השירות מקבל את מסד הנתונים ויוצר Repository
-        self.account_repo = AccountRepository(db)
+    def __init__(self, account_reader: IAccountReader, account_writer: IAccountWriter):
+        self.account_reader = account_reader
+        self.account_writer = account_writer
 
-    def execute_deposit(self, user_id: int, amount: float) -> str:
-        # שימוש במתודה הייעודית שכוללת נעילת שורה
-        account = self.account_repo.get_by_user_id_for_update(user_id)
-        if not account:
-            raise HTTPException(status_code=404, detail="Account not found.")
-
-        raw_dek = envelope_crypto_service.unwrap_dek(account.wrapped_dek)
-        current_balance = float(envelope_crypto_service.decrypt_db_field(raw_dek, account.encrypted_balance))
-
-        new_balance = current_balance + amount
-        account.encrypted_balance = envelope_crypto_service.encrypt_db_field(raw_dek, str(new_balance))
-
-        del raw_dek
-
-        # שמירת השינויים דרך ה-Repository
-        self.account_repo.save()
-
-        return str(new_balance)
+    def execute_transaction(self, user_id: int, strategy: AbstractTransactionStrategy) -> str:
+        return strategy.execute(user_id, self.account_reader, self.account_writer)

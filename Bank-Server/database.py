@@ -1,5 +1,4 @@
 from sqlalchemy import create_engine
-import os
 from dotenv import load_dotenv
 from sqlalchemy.orm import sessionmaker, declarative_base
 

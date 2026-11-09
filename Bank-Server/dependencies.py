@@ -2,8 +2,22 @@ from fastapi import HTTPException
 import base64
 import json
 from models import SecureMessageRequest
-from session_manager import session_manager
-from crypto_utils import symmetric_cipher_service
+from session_manager import session_manager, ISessionManager
+from crypto_utils import symmetric_cipher_service, AbstractSymmetricCipher
+
+def get_session_manager() -> ISessionManager:
+    """
+    מפעל להזרקת מנהל הסשנים.
+    בזמן Unit Tests ניתן להחליף אותו ב-MockSessionManager (למשל In-Memory במקום Redis).
+    """
+    return session_manager
+
+def get_cipher_service() -> AbstractSymmetricCipher:
+    """
+    מפעל שמחזיר את מימוש ההצפנה.
+    בזמן ריצת טסטים, אפשר לדרוס את זה (app.dependency_overrides) ולהחזיר MockCipher.
+    """
+    return symmetric_cipher_service
 
 def get_authenticated_payload(request: SecureMessageRequest):
     aes_session_key = session_manager.get_aes_key(request.session_id)

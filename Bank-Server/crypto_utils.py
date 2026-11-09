@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from dotenv import load_dotenv
+from abc import ABC, abstractmethod
 
 # ==========================================
 # 1. PASSWORD SERVICE (Argon2id Hashing)
@@ -77,20 +78,34 @@ class AsymmetricCryptoService:
 # ==========================================
 # 3. SYMMETRIC CIPHER SERVICE (AES-GCM for Transport)
 # ==========================================
-class SymmetricCipherService:
+
+# ------------------------------------------
+# a. INTERFACE (DIP)
+# ------------------------------------------
+class AbstractSymmetricCipher(ABC):
+    @abstractmethod
+    def encrypt_message(self, key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+        pass
+
+    @abstractmethod
+    def decrypt_message(self, key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
+        pass
+
+# ------------------------------------------
+# b. CONCRETE IMPLEMENTATION
+# ------------------------------------------
+class SymmetricCipherService(AbstractSymmetricCipher):
     """אחראי על הצפנה ופענוח של הודעות בתקשורת הלקוח-שרת"""
 
-    @staticmethod
-    def encrypt_message(aes_key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
-        aesgcm = AESGCM(aes_key)
+    def encrypt_message(self, key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+        aesgcm = AESGCM(key)
         nonce = os.urandom(12)
-        ciphertext = aesgcm.encrypt(nonce, plaintext, None)
+        ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data=None)
         return nonce, ciphertext
 
-    @staticmethod
-    def decrypt_message(aes_key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
-        aesgcm = AESGCM(aes_key)
-        return aesgcm.decrypt(nonce, ciphertext, None)
+    def decrypt_message(self, key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
+        aesgcm = AESGCM(key)
+        return aesgcm.decrypt(nonce, ciphertext, associated_data=None)
 
 
 # ==========================================

@@ -1,7 +1,21 @@
+from abc import ABC, abstractmethod
 from sqlalchemy.orm import Session
 from db_models import User
 
-class UserRepository:
+# --- הממשק האבסטרקטי (החוזה) ---
+class IUserReader(ABC):
+    @abstractmethod
+    def get_by_username(self, username: str):
+        pass
+
+class IUserWriter(ABC):
+    @abstractmethod
+    def create(self, username: str, password_hash: str):
+        pass
+
+
+# --- המימוש הקונקרטי ---
+class UserRepository(IUserReader, IUserWriter):
     def __init__(self, db: Session):
         self.db = db
 
