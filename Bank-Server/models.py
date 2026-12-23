@@ -58,3 +58,18 @@ class AuthPayload(BaseModel):
 
 class DepositPayload(BaseModel):
     amount: float = Field(..., gt=0, description="Amount must be strictly positive")
+
+class WithdrawPayload(BaseModel):
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
+
+class TransferPayload(BaseModel):
+    target_account_number: str = Field(..., min_length=1)
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
+
+    @field_validator("target_account_number")
+    @classmethod
+    def strip_account_number(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Target account number cannot be empty.")
+        return cleaned
