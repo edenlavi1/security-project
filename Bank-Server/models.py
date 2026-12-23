@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, StrictInt
 import re
 
 
@@ -73,3 +73,10 @@ class TransferPayload(BaseModel):
         if not cleaned:
             raise ValueError("Target account number cannot be empty.")
         return cleaned
+
+
+class SecureMessageRequest(BaseModel):
+    session_id: str
+    timestamp: StrictInt
+    nonce: str
+    ciphertext: str

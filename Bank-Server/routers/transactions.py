@@ -24,8 +24,7 @@ from services.transaction_service import (
     TransferStrategy
 )
 from dependencies import get_cipher_service
-from crypto_utils import AbstractSymmetricCipher
-
+from crypto_utils import AbstractSymmetricCipher, build_encrypted_response
 from exceptions import (
     AccountNotFoundError,
     BankException,
@@ -36,6 +35,7 @@ from exceptions import (
 )
 
 router = APIRouter(tags=["Transactions"])
+
 
 
 # ==========================================
@@ -83,18 +83,7 @@ def deposit(
         "new_balance": new_balance
     }
 
-    response_json = json.dumps(response_data).encode('utf-8')
-    res_nonce, res_ciphertext = cipher.encrypt_message(
-        auth_context["aes_session_key"],
-        response_json
-    )
-
-    return {
-        "status": "success",
-        "timestamp": time.time(),
-        "nonce": base64.b64encode(res_nonce).decode('utf-8'),
-        "ciphertext": base64.b64encode(res_ciphertext).decode('utf-8')
-    }
+    return build_encrypted_response(response_data, auth_context, cipher)
 
 @router.post("/withdraw")
 def withdraw(
@@ -127,18 +116,7 @@ def withdraw(
         "new_balance": new_balance,
     }
 
-    response_json = json.dumps(response_data).encode("utf-8")
-    res_nonce, res_ciphertext = cipher.encrypt_message(
-        auth_context["aes_session_key"],
-        response_json,
-    )
-
-    return {
-        "status": "success",
-        "timestamp": time.time(),
-        "nonce": base64.b64encode(res_nonce).decode("utf-8"),
-        "ciphertext": base64.b64encode(res_ciphertext).decode("utf-8"),
-    }
+    return build_encrypted_response(response_data, auth_context, cipher)
 
 @router.post("/transfer")
 def transfer(
@@ -181,15 +159,4 @@ def transfer(
         "new_balance": new_balance,
     }
 
-    response_json = json.dumps(response_data).encode("utf-8")
-    res_nonce, res_ciphertext = cipher.encrypt_message(
-        auth_context["aes_session_key"],
-        response_json,
-    )
-
-    return {
-        "status": "success",
-        "timestamp": time.time(),
-        "nonce": base64.b64encode(res_nonce).decode("utf-8"),
-        "ciphertext": base64.b64encode(res_ciphertext).decode("utf-8"),
-    }
+    return build_encrypted_response(response_data, auth_context, cipher)

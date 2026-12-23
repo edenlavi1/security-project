@@ -3,7 +3,6 @@ from sqlalchemy.orm import Session
 from pydantic import ValidationError
 import base64
 import json
-import time
 
 from database import get_db
 from models import SecureMessageRequest, AuthPayload
@@ -11,7 +10,7 @@ from models import SecureMessageRequest, AuthPayload
 from repositories.user_repository import UserRepository
 from repositories.account_repository import AccountRepository
 from services.auth_service import AuthService
-from crypto_utils import AbstractSymmetricCipher
+from crypto_utils import AbstractSymmetricCipher, build_aad, build_encrypted_response
 from exceptions import UserAlreadyExistsError, InvalidCredentialsError, AccountNotFoundError, BankException
 from dependencies import get_cipher_service, get_session_manager
 from session_manager import ISessionManager
@@ -46,10 +45,19 @@ def register_user(
     session_mgr.check_rate_limit(request.session_id, max_attempts=5, window_seconds=300)
 
     try:
+        req_aad = build_aad(
+            direction="req",
+            session_id=request.session_id,
+            method="POST",
+            path="/register",
+            timestamp=int(request.timestamp),
+        )
+        nonce_bytes = base64.b64decode(request.nonce, validate=True)
         decrypted_bytes = cipher.decrypt_message(
             aes_session_key,
-            base64.b64decode(request.nonce),
-            base64.b64decode(request.ciphertext)
+            nonce_bytes,
+            base64.b64decode(request.ciphertext, validate=True),
+            associated_data=req_aad,
         )
         user_data = json.loads(decrypted_bytes.decode('utf-8'))
 
@@ -67,21 +75,19 @@ def register_user(
         except BankException as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-
-        res_text = json.dumps({
+        response_data = {
             "status": "success",
             "message": f"User '{validated_data.username}' registered successfully!",
             "account_number": account_number
-        })
-
-        res_nonce, res_ciphertext = cipher.encrypt_message(aes_session_key, res_text.encode('utf-8'))
-
-        return {
-            "status": "success",
-            "timestamp": time.time(),
-            "nonce": base64.b64encode(res_nonce).decode('utf-8'),
-            "ciphertext": base64.b64encode(res_ciphertext).decode('utf-8')
         }
+        auth_context = {
+            "session_id": request.session_id,
+            "aes_session_key": aes_session_key,
+            "request_method": "POST",
+            "request_path": "/register",
+            "request_nonce": base64.b64encode(nonce_bytes).decode("utf-8"),
+        }
+        return build_encrypted_response(response_data, auth_context, cipher)
 
     except HTTPException as he:
         raise he
@@ -100,10 +106,19 @@ def login(
     session_mgr.validate_timestamp_and_nonce(request.session_id, request.timestamp, request.nonce)
     session_mgr.check_rate_limit(request.session_id, max_attempts=5, window_seconds=300)
 
+    req_aad = build_aad(
+        direction="req",
+        session_id=request.session_id,
+        method="POST",
+        path="/login",
+        timestamp=int(request.timestamp),
+    )
+    nonce_bytes = base64.b64decode(request.nonce, validate=True)
     decrypted_bytes = cipher.decrypt_message(
         aes_session_key,
-        base64.b64decode(request.nonce),
-        base64.b64decode(request.ciphertext)
+        nonce_bytes,
+        base64.b64decode(request.ciphertext, validate=True),
+        associated_data=req_aad,
     )
     user_data = json.loads(decrypted_bytes.decode('utf-8'))
 
@@ -140,10 +155,11 @@ def login(
         "balance": decrypted_balance
     }
 
-    response_json = json.dumps(response_data).encode('utf-8')
-    res_nonce, res_ciphertext = cipher.encrypt_message(aes_session_key, response_json)
-
-    return {
-        "nonce": base64.b64encode(res_nonce).decode('utf-8'),
-        "ciphertext": base64.b64encode(res_ciphertext).decode('utf-8')
+    auth_context = {
+        "session_id": request.session_id,
+        "aes_session_key": aes_session_key,
+        "request_method": "POST",
+        "request_path": "/login",
+        "request_nonce": base64.b64encode(nonce_bytes).decode("utf-8"),
     }
+    return build_encrypted_response(response_data, auth_context, cipher)

@@ -8,6 +8,31 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from dotenv import load_dotenv
 from abc import ABC, abstractmethod
+import json
+import time
+
+def build_aad(
+    direction: str,
+    session_id: str,
+    method: str,
+    path: str,
+    timestamp: int,
+    req_nonce: str | None = None,
+) -> bytes:
+    """מייצר מידע נוסף מאומת (AAD) קנוני וזהה ללקוח."""
+    normalized_path = path.rstrip("/") or "/"
+    aad_obj = {
+        "direction": direction,
+        "session_id": session_id,
+        "method": method.upper(),
+        "path": normalized_path,
+        "timestamp": int(timestamp),
+    }
+    if req_nonce is not None:
+        aad_obj["req_nonce"] = req_nonce
+    return json.dumps(aad_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
 
 # ==========================================
 # 1. PASSWORD SERVICE (Argon2id Hashing)
@@ -78,17 +103,27 @@ class AsymmetricCryptoService:
 # ==========================================
 # 3. SYMMETRIC CIPHER SERVICE (AES-GCM for Transport)
 # ==========================================
-
 # ------------------------------------------
 # a. INTERFACE (DIP)
 # ------------------------------------------
 class AbstractSymmetricCipher(ABC):
     @abstractmethod
-    def encrypt_message(self, key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+    def encrypt_message(
+        self,
+        key: bytes,
+        plaintext: bytes,
+        associated_data: bytes | None = None,  # שונה: נוסף פרמטר אופציונלי
+    ) -> tuple[bytes, bytes]:
         pass
 
     @abstractmethod
-    def decrypt_message(self, key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
+    def decrypt_message(
+        self,
+        key: bytes,
+        nonce: bytes,
+        ciphertext: bytes,
+        associated_data: bytes | None = None,  # שונה: נוסף פרמטר אופציונלי
+    ) -> bytes:
         pass
 
 # ------------------------------------------
@@ -97,16 +132,26 @@ class AbstractSymmetricCipher(ABC):
 class SymmetricCipherService(AbstractSymmetricCipher):
     """אחראי על הצפנה ופענוח של הודעות בתקשורת הלקוח-שרת"""
 
-    def encrypt_message(self, key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+    def encrypt_message(
+        self,
+        key: bytes,
+        plaintext: bytes,
+        associated_data: bytes | None = None,  # שונה
+    ) -> tuple[bytes, bytes]:
         aesgcm = AESGCM(key)
         nonce = os.urandom(12)
-        ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data=None)
+        ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data=associated_data)  # שונה
         return nonce, ciphertext
 
-    def decrypt_message(self, key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
+    def decrypt_message(
+        self,
+        key: bytes,
+        nonce: bytes,
+        ciphertext: bytes,
+        associated_data: bytes | None = None,  # שונה
+    ) -> bytes:
         aesgcm = AESGCM(key)
-        return aesgcm.decrypt(nonce, ciphertext, associated_data=None)
-
+        return aesgcm.decrypt(nonce, ciphertext, associated_data=associated_data)  # שונה
 
 # ==========================================
 # 4. ENVELOPE ENCRYPTION SERVICE (DEK & KEK for DB)
@@ -171,3 +216,34 @@ envelope_crypto_service = EnvelopeEncryptionService()
 # תאימות לאחור (Backwards Compatibility) כדי למנוע שבירת קוד קיים
 hash_password = password_service.hash_password
 verify_password = password_service.verify_password
+
+
+
+#################
+
+def build_encrypted_response(
+    response_data: dict,
+    auth_context: dict,
+    cipher: AbstractSymmetricCipher,
+) -> dict:
+    res_ts = int(time.time())
+    res_aad = build_aad(
+        direction="res",
+        session_id=auth_context["session_id"],
+        method=auth_context["request_method"],
+        path=auth_context["request_path"],
+        timestamp=res_ts,
+        req_nonce=auth_context["request_nonce"],
+    )
+    response_json = json.dumps(response_data).encode("utf-8")
+    res_nonce, res_ciphertext = cipher.encrypt_message(
+        auth_context["aes_session_key"],
+        response_json,
+        associated_data=res_aad,
+    )
+    return {
+        "status": "success",
+        "timestamp": res_ts,
+        "nonce": base64.b64encode(res_nonce).decode("utf-8"),
+        "ciphertext": base64.b64encode(res_ciphertext).decode("utf-8"),
+    }
