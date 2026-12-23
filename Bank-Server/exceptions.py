@@ -13,3 +13,14 @@ class UserAlreadyExistsError(BankException):
 
 class InvalidCredentialsError(BankException):
     pass
+
+class WithdrawalLimitExceededError(BankException):
+    pass
+
+class SelfTransferError(BankException):
+    """נזרקת כאשר משתמש מנסה להעביר כסף לחשבון של עצמו."""
+    pass
+
+class TransferLimitExceededError(BankException):
+    """נזרקת כאשר סכום ההעברה עובר את התקרה הקבועה המותרת."""
+    pass
