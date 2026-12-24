@@ -72,8 +72,9 @@ def deposit(
     except AccountNotFoundError as e:
         # תרגום שגיאת פייתון פנימית לשגיאת HTTP החוצה
         raise HTTPException(status_code=404, detail=str(e))
-    except BankException as e:
-        # תפיסה גנרית לכל שגיאה עסקית אחרת בארכיטקטורה
+
+    except (ValueError, BankException) as e:
+        # תפיסה גנרית לכל שגיאה עסקית או שגיאת סכום אחרת בארכיטקטורה
         raise HTTPException(status_code=400, detail=str(e))
 
 

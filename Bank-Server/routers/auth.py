@@ -14,6 +14,8 @@ from crypto_utils import AbstractSymmetricCipher, build_aad, build_encrypted_res
 from exceptions import UserAlreadyExistsError, InvalidCredentialsError, AccountNotFoundError, BankException
 from dependencies import get_cipher_service, get_session_manager
 from session_manager import ISessionManager
+import binascii
+from cryptography.exceptions import InvalidTag
 
 router = APIRouter(tags=["Authentication"])
 
@@ -106,21 +108,34 @@ def login(
     session_mgr.validate_timestamp_and_nonce(request.session_id, request.timestamp, request.nonce)
     session_mgr.check_rate_limit(request.session_id, max_attempts=5, window_seconds=300)
 
-    req_aad = build_aad(
-        direction="req",
-        session_id=request.session_id,
-        method="POST",
-        path="/login",
-        timestamp=int(request.timestamp),
-    )
-    nonce_bytes = base64.b64decode(request.nonce, validate=True)
-    decrypted_bytes = cipher.decrypt_message(
-        aes_session_key,
-        nonce_bytes,
-        base64.b64decode(request.ciphertext, validate=True),
-        associated_data=req_aad,
-    )
-    user_data = json.loads(decrypted_bytes.decode('utf-8'))
+    try:
+        nonce_bytes = base64.b64decode(request.nonce, validate=True)
+        ciphertext_bytes = base64.b64decode(request.ciphertext, validate=True)
+        if len(nonce_bytes) != 12:
+            raise ValueError("Invalid nonce length.")
+
+        req_aad = build_aad(
+            direction="req",
+            session_id=request.session_id,
+            method="POST",
+            path="/login",
+            timestamp=int(request.timestamp),
+        )
+        decrypted_bytes = cipher.decrypt_message(
+            aes_session_key,
+            nonce_bytes,
+            ciphertext_bytes,
+            associated_data=req_aad,
+        )
+    except (InvalidTag, binascii.Error, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid or tampered encrypted request.")
+
+    try:
+        user_data = json.loads(decrypted_bytes.decode("utf-8"))
+        if not isinstance(user_data, dict):
+            raise ValueError("Payload must be a JSON object.")
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid request payload format.")
 
     try:
         validated_data = AuthPayload(**user_data)

@@ -57,7 +57,7 @@ class AuthPayload(BaseModel):
 
 
 class DepositPayload(BaseModel):
-    amount: float = Field(..., gt=0, description="Amount must be strictly positive")
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
 
 class WithdrawPayload(BaseModel):
     amount: float = Field(..., gt=0, allow_inf_nan=False)

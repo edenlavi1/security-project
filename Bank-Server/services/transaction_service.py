@@ -15,17 +15,33 @@ class AbstractTransactionStrategy(ABC):
 
 
 class DepositStrategy(AbstractTransactionStrategy):
+    """
+    מבצעת הפקדת כסף בכפוף לבדיקת תקינות הסכום ועיגול לשתי ספרות אחרי הנקודה.
+    """
     def __init__(self, amount: float):
         self.amount = amount
 
-    def execute(self, user_id: int, account_reader: IAccountReader, account_writer: IAccountWriter) -> str:
-        # 1. קבלת יתרה קריאה ונקייה מה-Repository
+    def execute(
+        self,
+        user_id: int,
+        account_reader: IAccountReader,
+        account_writer: IAccountWriter,
+    ) -> str:
+        # 1. הגנת עומק למקרה שהאסטרטגיה תיקרא ישירות (למשל בטסט) ללא Pydantic (Fail-Fast)
+        if not math.isfinite(self.amount) or self.amount <= 0:
+            raise ValueError("Deposit amount must be a positive finite number.")
+
+        rounded_amount = round(self.amount, 2)
+        if rounded_amount <= 0:
+            raise ValueError("Deposit amount must be at least 0.01.")
+
+        # 2. קבלת יתרה קריאה ונקייה מה-Repository עם נעילת שורה
         current_balance = account_reader.get_balance_for_update(user_id)
 
-        # 2. לוגיקה עסקית טהורה (מתמטיקה)
-        new_balance = current_balance + self.amount
+        # 3. לוגיקה עסקית טהורה (מתמטיקה) ועיגול למניעת שגיאות דיוק של float
+        new_balance = round(current_balance + rounded_amount, 2)
 
-        # 3. שליחת המספר הנקי חזרה ל-Repository שידאג להצפנה
+        # 4. שליחת המספר הנקי חזרה ל-Repository שידאג להצפנה
         account_writer.update_balance(user_id, new_balance)
 
         return str(new_balance)
@@ -51,23 +67,27 @@ class WithdrawStrategy(AbstractTransactionStrategy):
         if not math.isfinite(self.amount) or self.amount <= 0:
             raise ValueError("Withdrawal amount must be a positive finite number.")
 
+        rounded_amount = round(self.amount, 2)
+        if rounded_amount <= 0:
+            raise ValueError("Withdrawal amount must be at least 0.01.")
+
         # 2. בדיקת התקרה הקבועה לפני גישה ל-DB (Fail-Fast)
-        if self.amount > self.max_limit:
+        if rounded_amount > self.max_limit:
             raise WithdrawalLimitExceededError(
-                f"Cannot withdraw {self.amount:.2f} ₪. Maximum allowed per withdrawal is {self.max_limit:.2f} ₪."
+                f"Cannot withdraw {rounded_amount:.2f} ₪. Maximum allowed per withdrawal is {self.max_limit:.2f} ₪."
             )
 
         # 3. שליפת היתרה עם נעילת שורה (מונע משיכות מקביליות / Race Condition)
         current_balance = account_reader.get_balance_for_update(user_id)
 
         # 4. מניעת אוברדראפט (אי אפשר למשוך יותר ממה שיש)
-        if self.amount > current_balance:
+        if rounded_amount > current_balance:
             raise InsufficientFundsError(
-                f"Insufficient funds. Current balance: {current_balance:.2f} ₪, requested: {self.amount:.2f} ₪."
+                f"Insufficient funds. Current balance: {current_balance:.2f} ₪, requested: {rounded_amount:.2f} ₪."
             )
 
         # 5. חיסור נקי ללא ריבית ועיגול למניעת שגיאות דיוק של float
-        new_balance = round(current_balance - self.amount, 2)
+        new_balance = round(current_balance - rounded_amount, 2)
         account_writer.update_balance(user_id, new_balance)
 
         return str(new_balance)

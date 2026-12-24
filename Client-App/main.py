@@ -3,7 +3,7 @@ from identity import ClientIdentityManager
 from handshake_service import HandshakeService
 from security.key_exchange import KeyExchangeEngine
 
-SERVER_URL = "http://127.0.0.1:8000"
+SERVER_URL = "https://127.0.0.1:8000"
 
 if __name__ == "__main__":
     # 1. הזרקת תלויות והכנת תשתיות

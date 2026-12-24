@@ -10,6 +10,7 @@ __pycache__/
 *.py[cod]
 
 # Keys and Secrets
+local_ca/
 *.pem
 *.key
 .keys/
@@ -22,6 +23,3 @@ Bank-Server/bank.db
 # סקריפטים מקומיים לבדיקה ודיבאג
 check_db.py
 Bank-Server/check_db.py
-
-# קובצי משתני סביבה וסודות
-.env

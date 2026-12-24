@@ -36,9 +36,6 @@ class IAccountWriter(ABC):
         """מעדכנת יתרות למספר חשבונות בטרנזקציה אטומית אחת (commit יחיד)."""
         pass
 
-    @abstractmethod
-    def save(self):
-        pass
 
 
 # --- המחלקה הקונקרטית ---
@@ -118,6 +115,3 @@ class AccountRepository(IAccountReader, IAccountWriter):
         self.db.commit()
         self.db.refresh(new_account)
         return new_account
-
-    def save(self) -> None:
-        self.db.commit()
